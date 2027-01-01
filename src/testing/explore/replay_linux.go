@@ -142,6 +142,11 @@ func mismatch[T comparable](name string, want, got []T) error {
 }
 
 func compareReport(want, got Result) error {
+	if want.Race != nil || got.Race != nil {
+		if want.Signature() != got.Signature() {
+			return &Divergence{"data race", 0, want.Signature(), got.Signature()}
+		}
+	}
 	if want.ComputeYields != got.ComputeYields {
 		return &Divergence{"compute yields", 0, want.ComputeYields, got.ComputeYields}
 	}

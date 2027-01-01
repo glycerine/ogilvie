@@ -8,6 +8,7 @@ package runtime
 
 import (
 	"internal/goexperiment"
+	"internal/runtime/branch"
 	"internal/runtime/syscall/linux"
 	_ "unsafe"
 )
@@ -19,7 +20,7 @@ import (
 //go:linkname exploreFork testing/explore.fork
 func exploreFork(worker bool) (int, uintptr) {
 	mp := getg().m
-	if !goexperiment.Onethread || !InSimulationMode() || iscgo || mp != &m0 ||
+	if !goexperiment.Onethread || !InSimulationMode() || (iscgo && !(raceenabled && branch.RaceFork)) || mp != &m0 ||
 		prof.hz.Load() != 0 || mp.locks != 0 || mp.incgo || gcphase != _GCoff || traceEnabled() ||
 		onethreadWatchdogOn || netpollAnyWaiters() || exploration.log != nil {
 		return -1, 0

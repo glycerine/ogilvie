@@ -16,7 +16,8 @@ resource limits and CI.
 
 **Supported environment.** Use a built checkout of the `pont_only1thread`
 branch on Linux/amd64 or Linux/arm64, with pure Go code, Linux pidfds
-and readable procfs. Build the runner and workload for the target machine.
+and readable procfs. Linux/amd64 also supports the Go race detector for
+these workloads. Build the runner and workload for the target machine.
 Keep the original workload binary for replay. An amd64 recording cannot be
 replayed against a fresh arm64 build of the same source.
 The runtime uses one OS thread automatically. A campaign uses several
@@ -69,23 +70,33 @@ dst -bin tube.test -db bugs campaign
 
 ### Check a test for data races
 
-On Linux/amd64, use Ogilvie's ordinary test runner with the standard Go
-race detector. For example, from the Tube directory:
+On Linux/amd64, build the test executable with Ogilvie's race detector
+and give it to `dst`. For example, from the Tube directory, run
 
 ```bash
-CGO_ENABLED=1 go test -race -count=1 -tags=synctest -run '^Test102_longer_userFuzz$' .
+CGO_ENABLED=1 go test -race -c -tags=synctest,netgo,osusergo -o tube.race.test .
+dst -bin tube.race.test -run '^TestMemWALCompaction' campaign
 ```
 
 The detector tracks synchronization between goroutines. Two goroutines
-can take turns on the same OS thread and still race if they access
-overlapping memory, at least one writes, and synchronization does not
-order the accesses. A report shows the stacks for both accesses.
+can take turns on one OS thread and still race if they access overlapping
+memory, at least one writes, and synchronization does not order the
+accesses. A fork inherits the history up to its checkpoint, so one access
+can occur before the checkpoint and the conflicting access in a worker.
 
-This is a separate test run from a forked `dst` campaign. The Linux
-detector uses cgo to initialize its native runtime. Fork checkpoints
-require a pure-Go process. Build the campaign executable with
-`CGO_ENABLED=0 go test -c`. Any C code in the race-enabled workload must
-also respect Ogilvie's single-thread execution model.
+The campaign sets `GORACE` for its workload. Each worker stops at its first
+race and the campaign continues searching. Use `dst list` to see findings
+grouped by the two access sites. Use `dst inspect ID` for the complete
+detector report, including goroutine stacks. Replay a saved schedule with
+`dst -bin tube.race.test replay ID` using the same executable.
+
+Forked race campaigns require an internally linked executable whose only
+cgo dependency is the detector's runtime support. The `netgo` and
+`osusergo` tags select Go implementations of DNS resolution and user
+lookup when those packages are present. Other cgo dependencies, external
+linking, and libraries injected with `LD_PRELOAD` or `LD_AUDIT` make a
+race executable ineligible. For a standalone detector run, use
+`CGO_ENABLED=1 go test -race` with your usual test selection.
 
 ### Run continuously or set a stopping point
 

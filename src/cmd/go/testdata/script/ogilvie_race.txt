@@ -11,10 +11,17 @@ stdout PASS
 stderr 'WARNING: DATA RACE'
 stdout 'FAIL: TestUnordered'
 
-# Refuse a race-enabled workload at dst discovery, before any forks.
+# Discovery admits the detector alone. The internal linker examines transitive
+# native dependencies, including those absent from the top-level test package.
+go test -race -c -ldflags=-linkmode=internal -o native.test ./withcgo
+go test -race -c -ldflags=-linkmode=external -o external.test .
 env PONT_LIST_TESTS=1
-! exec ./sample.test -test.list=.
-stderr 'fork checkpoints require a pure-Go test binary'
+exec ./sample.test -test.list=.
+stdout TestUnordered
+! exec ./native.test -test.list=.
+stderr 'dst cannot fork this race build'
+! exec ./external.test -test.list=.
+stderr 'dst cannot fork this race build'
 
 -- go.mod --
 module sample
@@ -56,3 +63,17 @@ func run(t *testing.T, mu *sync.Mutex) {
 		t.Fatalf("OS threads: %d, error %v", len(tasks), err)
 	}
 }
+
+-- withcgo/withcgo_test.go --
+package withcgo
+import ("sample/wrapper"; "testing")
+func TestNative(t *testing.T) { if wrapper.Call() != 1 { t.Fail() } }
+-- wrapper/wrapper.go --
+package wrapper
+import "sample/native"
+func Call() int { return native.Call() }
+-- native/native.go --
+package native
+// static int f(void) { return 1; }
+import "C"
+func Call() int { return int(C.f()) }

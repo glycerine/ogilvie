@@ -622,6 +622,14 @@ func (ctxt *Link) loadlib() {
 	}
 
 	// Process cgo directives (has to be done before host object loading).
+	if ctxt.raceForkEligible() {
+		idx := ctxt.loader.Lookup("internal/runtime/branch.RaceFork", 0)
+		if idx != 0 {
+			sb := ctxt.loader.MakeSymbolUpdater(idx)
+			sb.SetType(sym.SNOPTRDATA)
+			sb.SetData([]byte{1})
+		}
+	}
 	ctxt.loadcgodirectives()
 
 	// Conditionally load host objects, or setup for external linking.
@@ -776,6 +784,43 @@ func loadWindowsHostArchives(ctxt *Link) {
 		import:
 		libmsvcrt.a libm.a
 	*/
+}
+
+// Check the entire linked graph before consuming its cgo directives. A race
+// build can also contain native code through transitive dependencies or .syso.
+func (ctxt *Link) raceForkEligible() bool {
+	if !*flagRace || *flagG || !iscgo || ctxt.LinkMode != LinkInternal || ctxt.linkShared ||
+		ctxt.BuildMode != BuildModeExe || buildcfg.GOOS != "linux" || buildcfg.GOARCH != "amd64" {
+		return false
+	}
+	allowed := func(pkg string) bool {
+		switch pkg {
+		case "runtime/cgo", "runtime/race", "runtime/race/internal/amd64v1", "runtime/race/internal/amd64v3":
+			return true
+		}
+		return false
+	}
+	for _, lib := range ctxt.Library {
+		if allowed(lib.Pkg) {
+			continue
+		}
+		for _, dep := range lib.Imports {
+			if dep.Pkg == "runtime/cgo" {
+				return false
+			}
+		}
+	}
+	for _, h := range hostobj {
+		if !allowed(h.pkg) {
+			return false
+		}
+	}
+	for _, d := range ctxt.cgodata {
+		if len(d.directives) > 0 && d.pkg != "runtime" && !allowed(d.pkg) {
+			return false
+		}
+	}
+	return true
 }
 
 // loadcgodirectives reads the previously discovered cgo directives, creating

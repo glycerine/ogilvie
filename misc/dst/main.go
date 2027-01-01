@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"testing/explore"
 	"time"
@@ -197,6 +198,17 @@ func findingQuery(w io.Writer, s *bugs.Store, args []string, ids bool) error {
 		r, err := s.Get(args[1])
 		if err != nil {
 			return err
+		}
+		if strings.HasPrefix(r.Signature, "data race: ") {
+			var a explore.Archive
+			if err := a.Inspect(r.Archive); err != nil {
+				return err
+			}
+			r.Archive = nil
+			return json.NewEncoder(w).Encode(struct {
+				bugs.Record
+				Race *explore.RaceReport
+			}{r, a.Result.Race})
 		}
 		r.Archive = nil
 		return json.NewEncoder(w).Encode(r)

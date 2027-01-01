@@ -1327,7 +1327,14 @@ boundary. This measures steady-state suffix reuse. It excludes building
 the promoted checkpoint. Short prefixes may cost more to promote than
 to recompute.
 
-Use trusted, pure Go, in-memory workloads only. No real I/O, shared
+Use trusted, in-memory Go workloads. Linux/amd64 also admits internally
+linked race builds when the detector provides the only cgo dependency.
+Each worker writes its first detector report to a private memfd. After
+reaping it, the controller archives both access stacks with its schedule.
+Replay checks the access sites as well as the schedule and wait status.
+See [race campaigns](DST_USER_GUIDE.md#check-a-test-for-data-races).
+
+No real I/O, shared
 mappings, signal handling, profiling, tracing, watchdogs or foreign
 threads. Guards reject several unsafe states but cannot check all these
 conditions. Inherited descriptors share kernel state. The supervisor enforces

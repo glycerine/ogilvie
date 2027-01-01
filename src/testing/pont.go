@@ -6,6 +6,7 @@ package testing
 import (
 	"fmt"
 	"internal/race"
+	"internal/runtime/branch"
 	"os"
 	"slices"
 	"time"
@@ -26,8 +27,8 @@ func (m *M) pontList() bool {
 	if _, ok := m.deps.(pontTestDeps); !ok {
 		return false
 	}
-	if race.Enabled {
-		fmt.Fprintln(os.Stderr, "testing: dst fork checkpoints require a pure-Go test binary; rebuild with CGO_ENABLED=0 go test -c, or run this -race binary directly")
+	if race.Enabled && !branch.RaceFork {
+		fmt.Fprintln(os.Stderr, "testing: dst cannot fork this race build: use the internal linker and omit other cgo dependencies (for net and os/user, build with -tags=netgo,osusergo)")
 		m.exitCode = 2
 		return true
 	}

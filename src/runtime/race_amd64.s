@@ -40,6 +40,14 @@
 #define RARG3 CX
 #endif
 
+#ifdef GOOS_linux
+// func setForkRaceReportFD(fd int)
+TEXT runtime·setForkRaceReportFD(SB), NOSPLIT, $0-8
+	MOVQ fd+0(FP), RARG0
+	MOVQ $__sanitizer_set_report_fd(SB), AX
+	JMP racecall<>(SB)
+#endif
+
 // func runtime·raceread(addr uintptr)
 // Called from instrumented code.
 // Defined as ABIInternal so as to avoid introducing a wrapper,

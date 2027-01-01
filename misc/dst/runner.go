@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"debug/buildinfo"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ type campaignOptions struct {
 	ctx             context.Context
 	continuous      bool
 	autoWorkers     bool
+	raceBuild       bool
 	jobs, workers   int
 	resume, inputs  string
 	dbPath          string
@@ -128,6 +130,14 @@ func (options campaignOptions) runWorkload(s *bugs.Store, op, binary, pattern, i
 	if err != nil {
 		return err
 	}
+	if info, err := buildinfo.ReadFile(binary); err == nil {
+		for _, s := range info.Settings {
+			if s.Key == "-race" && s.Value == "true" {
+				options.raceBuild = true
+				break
+			}
+		}
+	}
 	result := testResult{IDs: []string{}, pattern: pattern}
 	if op == "campaign" && !options.fresh && (options.policy == "auto" || options.policy == "linucb") {
 		// Hash once per suite. The controller checks its own mapped binary
@@ -157,6 +167,14 @@ func (options campaignOptions) runWorkload(s *bugs.Store, op, binary, pattern, i
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(result.IDs)
+}
+
+func (options campaignOptions) workloadEnv() []string {
+	env := os.Environ()
+	if options.raceBuild {
+		env = append(env, "GORACE="+explore.ForkRaceOptions)
+	}
+	return env
 }
 
 type testResult struct {
@@ -312,7 +330,7 @@ func (options campaignOptions) launch(s *bugs.Store, op, binary, input string, s
 	if options.autoCheckpoints {
 		options.checkpointKiB = checkpointBudget(options.jobs, os.ReadFile)
 	}
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(options.workloadEnv(),
 		"PONT_CONTINUOUS="+strconv.FormatBool(options.continuous),
 		"PONT_TRACE_CHUNKS=1", "PONT_WORKERS="+strconv.Itoa(options.workers),
 		"PONT_MAX_SQUEEZE="+strconv.Itoa(options.maxSqueeze), "PONT_ROTATION="+options.rotation,
@@ -479,7 +497,7 @@ var validTest = regexp.MustCompile(`^Test[\p{L}\p{Nd}_]*$`)
 func (options *campaignOptions) listTests(binary, pattern string, seed uint64, timeout time.Duration) ([]string, error) {
 	cmd, ctx, cancel := options.command(timeout, binary, "", "-test.list=^Test", "-test.run="+pattern, "-test.timeout=0")
 	defer cancel()
-	cmd.Env = append(os.Environ(), "PONT_LIST_TESTS=1", "PONT_CONTROL_DIR=", "GO_DSIM_SEED="+strconv.FormatUint(seed, 10))
+	cmd.Env = append(options.workloadEnv(), "PONT_LIST_TESTS=1", "PONT_CONTROL_DIR=", "GO_DSIM_SEED="+strconv.FormatUint(seed, 10))
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
 	if err != nil {

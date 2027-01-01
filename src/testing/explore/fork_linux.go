@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"internal/coverage/cfile"
+	"internal/race"
 	"internal/runtime/branch"
 	"os"
 	"runtime"
@@ -53,6 +54,7 @@ type Result struct {
 	Events               []Event
 	Status               syscall.WaitStatus
 	TimedOut             bool
+	Race                 *RaceReport `json:",omitempty"`
 	PanicSite            uint64
 	MinorFaults, PeakKiB int64 `json:"-"`
 }
@@ -66,6 +68,7 @@ type boundarySample struct {
 // Shared only for transport. The socket transfers exclusive ownership.
 // No Go pointers may be stored here.
 type mailbox struct {
+	raceFD            int // controller-owned memfd, inherited at the same fd in every fork
 	poolIndex         int // one-based parked supervisor, zero for the initial process
 	explicit          bool
 	startNS, finishNS int64
@@ -140,6 +143,9 @@ func freeze(l Limits, growth uint64, fn func()) (*Checkpoint, error) {
 	if recording || fn == nil || !runtime.InSimulationMode() {
 		return nil, errors.New("explore: need a simulation and callback")
 	}
+	if race.Enabled && (!branch.RaceFork || !branch.ForkRaceConfigured) {
+		return nil, errors.New("explore: race checkpoints require a race-runtime-only build and the dst race reporting options")
+	}
 	workers, err := campaignWorkers()
 	if err != nil {
 		return nil, err
@@ -185,6 +191,22 @@ func freeze(l Limits, growth uint64, fn func()) (*Checkpoint, error) {
 		c.quantum = branch.DefaultQuantum
 	}
 	runtime.GC()
+	if race.Enabled {
+		for i := range size / stride {
+			fd, err := newMemfd()
+			if err != nil {
+				c.closeRaceFiles(i)
+				syscall.Close(fds[0])
+				syscall.Close(fds[1])
+				if bank >= 0 {
+					syscall.Close(bank)
+				}
+				syscall.Munmap(mem)
+				return nil, err
+			}
+			c.slot(i).raceFD = fd
+		}
+	}
 	pid, errno := fork(false)
 	if pid == 0 {
 		syscall.Close(fds[0])
@@ -212,12 +234,15 @@ func freeze(l Limits, growth uint64, fn func()) (*Checkpoint, error) {
 		c.bank = -1
 	}
 	if pid < 0 {
+		if race.Enabled {
+			c.closeRaceFiles(size / stride)
+		}
 		syscall.Close(c.fd)
 		syscall.Munmap(mem)
 		if errno != 0 {
 			return nil, syscall.Errno(errno)
 		}
-		return nil, errors.New("explore: unsafe checkpoint (requires idle GC, pure Go, single thread, no tracing, watchdog or poll waiters)")
+		return nil, errors.New("explore: unsafe checkpoint (requires one thread, idle GC, no application cgo, tracing, watchdog or poll waiters)")
 	}
 	c.pid = pid
 	if receiveByte(c.fd) != acknowledged || c.box.errno != 0 {
@@ -316,6 +341,9 @@ var worker struct {
 }
 
 func execute(fd int, b *mailbox, fn func()) {
+	if race.Enabled {
+		branch.SetRaceReportFD(b.raceFD)
+	}
 	worker.fd, worker.box = fd, b
 	b.startNS = monotonic()
 	recording = true
@@ -382,6 +410,9 @@ func park(b *mailbox) {
 		b.startNS = monotonic()
 	} else if !sendByte(worker.fd, acknowledged) || !awaitWorker(worker.fd, b) {
 		syscall.Exit(0)
+	}
+	if race.Enabled {
+		branch.SetRaceReportFD(b.raceFD)
 	}
 	schedule(b.trace(), &b.used, b.plan[:b.n], b.position, &b.choices)
 	armWatch(b)
@@ -463,6 +494,14 @@ func (c *Checkpoint) prepareRun(b *mailbox, plan []Action, overrides []Override,
 	for i, o := range overrides {
 		if o.Index < 0 || o.Pick < 0 || !validChoiceKind(o.Kind) || i > 0 && overrides[i-1].Index >= o.Index {
 			return errors.New("explore: invalid choice override")
+		}
+	}
+	if race.Enabled {
+		if err := syscall.Ftruncate(b.raceFD, 0); err != nil {
+			return err
+		}
+		if _, err := syscall.Seek(b.raceFD, 0, 0); err != nil {
+			return err
 		}
 	}
 	x := &b.choices
@@ -551,6 +590,13 @@ func (b *mailbox) result(plan []Action, overrides []Override, promote int) (Resu
 	}
 	r.Choices = decodeChoices(x)
 	r.Status = syscall.WaitStatus(b.status)
+	if race.Enabled && r.Status.ExitStatus() == 66 {
+		var err error
+		r.Race, err = readRaceReport(b.raceFD)
+		if err != nil {
+			return r, err
+		}
+	}
 	r.TimedOut = b.timeout
 	r.MinorFaults, r.PeakKiB = b.faults, b.rss
 	r.Trace = slices.Clone(b.trace()[:b.used])
@@ -567,6 +613,9 @@ func (c *Checkpoint) Close() error {
 	}
 	c.cache = nil
 	delete(mailboxes, c.fd)
+	if race.Enabled {
+		c.closeRaceFiles(len(c.mem) / c.stride)
+	}
 	c.box = nil
 	// Later checkpoints may still hold a duplicate of this descriptor.
 	syscall.Shutdown(c.fd, syscall.SHUT_WR)

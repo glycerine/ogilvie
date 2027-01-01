@@ -6,6 +6,19 @@
 // single-thread scheduler and testing/explore. No allocation while recording.
 package branch
 
+// RaceFork is set by the linker only for an internally linked Linux/amd64
+// executable whose only native objects are the race detector and runtime/cgo.
+var RaceFork bool
+
+// ForkRaceOptions must be in effect when the native detector starts. Changing
+// GORACE after startup cannot change the detector's behavior.
+const ForkRaceOptions = "halt_on_error=1 exitcode=66 atexit_sleep_ms=0"
+
+var ForkRaceConfigured bool
+
+// SetRaceReportFD installs a private worker destination for sanitizer reports.
+var SetRaceReportFD func(int)
+
 const (
 	// Linux reserves these ranges outside the Go heap. Pages become
 	// resident on access. Each scheduler record needs at least four

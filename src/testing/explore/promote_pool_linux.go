@@ -34,17 +34,12 @@ const (
 func mapBank(size int, retain bool) ([]byte, int, error) {
 	fd, flags := -1, syscall.MAP_ANON|syscall.MAP_SHARED
 	if retain {
-		// memfd_create is missing from syscall on amd64.
-		nr := uintptr(319)
-		if runtime.GOARCH == "arm64" {
-			nr = 279
+		var err error
+		fd, err = newMemfd()
+		if err != nil {
+			return nil, -1, err
 		}
-		name := [4]byte{'d', 's', 't', 0}
-		r, _, e := syscall.RawSyscall(nr, uintptr(unsafe.Pointer(&name)), 1, 0) // MFD_CLOEXEC
-		if e != 0 {
-			return nil, -1, e
-		}
-		fd, flags = int(r), syscall.MAP_SHARED
+		flags = syscall.MAP_SHARED
 		if err := syscall.Ftruncate(fd, int64(size)); err != nil {
 			syscall.Close(fd)
 			return nil, -1, err
@@ -56,6 +51,20 @@ func mapBank(size int, retain bool) ([]byte, int, error) {
 		fd = -1
 	}
 	return mem, fd, err
+}
+
+func newMemfd() (int, error) {
+	// memfd_create is missing from syscall on amd64.
+	nr := uintptr(319)
+	if runtime.GOARCH == "arm64" {
+		nr = 279
+	}
+	name := [4]byte{'d', 's', 't', 0}
+	r, _, e := syscall.RawSyscall(nr, uintptr(unsafe.Pointer(&name)), 1, 0) // MFD_CLOEXEC
+	if e != 0 {
+		return -1, e
+	}
+	return int(r), nil
 }
 
 // Only a parked promotion remaps a slot. MAP_FIXED replaces exactly the

@@ -181,6 +181,9 @@ func (f feedback) score(r Result) float64 {
 
 // Signature identifies the ordered assertion failures or worker outcome.
 func (r Result) Signature() string {
+	if r.Race != nil {
+		return r.Race.signature()
+	}
 	if r.TimedOut {
 		return "timeout"
 	}
