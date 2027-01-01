@@ -1,0 +1,58 @@
+[!GOOS:linux] skip
+[!GOARCH:amd64] skip
+[!race] skip
+
+go test -race -c -o sample.test .
+env GORACE=atexit_sleep_ms=0
+env GO_DSIM_SEED=42
+exec ./sample.test -test.run=^TestOrdered$
+stdout PASS
+! exec ./sample.test -test.run=^TestUnordered$
+stderr 'WARNING: DATA RACE'
+stdout 'FAIL: TestUnordered'
+
+# Refuse a race-enabled workload at dst discovery, before any forks.
+env PONT_LIST_TESTS=1
+! exec ./sample.test -test.list=.
+stderr 'fork checkpoints require a pure-Go test binary'
+
+-- go.mod --
+module sample
+
+go 1.28
+-- sample_test.go --
+package sample
+
+import (
+	"os"
+	"sync"
+	"testing"
+)
+
+func TestOrdered(t *testing.T) {
+	var mu sync.Mutex
+	run(t, &mu)
+}
+
+func TestUnordered(t *testing.T) {
+	run(t, nil)
+}
+
+func run(t *testing.T, mu *sync.Mutex) {
+	var n int
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			if mu != nil {
+				mu.Lock()
+				defer mu.Unlock()
+			}
+			n++
+		})
+	}
+	wg.Wait()
+	tasks, err := os.ReadDir("/proc/self/task")
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("OS threads: %d, error %v", len(tasks), err)
+	}
+}

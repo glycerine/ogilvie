@@ -67,6 +67,26 @@ go test -c -tags=synctest -o tube.test .
 dst -bin tube.test -db bugs campaign
 ```
 
+### Check a test for data races
+
+On Linux/amd64, use Ogilvie's ordinary test runner with the standard Go
+race detector. For example, from the Tube directory:
+
+```bash
+CGO_ENABLED=1 go test -race -count=1 -tags=synctest -run '^Test102_longer_userFuzz$' .
+```
+
+The detector tracks synchronization between goroutines. Two goroutines
+can take turns on the same OS thread and still race if they access
+overlapping memory, at least one writes, and synchronization does not
+order the accesses. A report shows the stacks for both accesses.
+
+This is a separate test run from a forked `dst` campaign. The Linux
+detector uses cgo to initialize its native runtime. Fork checkpoints
+require a pure-Go process. Build the campaign executable with
+`CGO_ENABLED=0 go test -c`. Any C code in the race-enabled workload must
+also respect Ogilvie's single-thread execution model.
+
 ### Run continuously or set a stopping point
 
 A **trial** is one attempt to run one test with a particular schedule

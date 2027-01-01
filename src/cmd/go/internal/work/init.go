@@ -182,8 +182,11 @@ func checkPontLink() {
 	default:
 		base.Fatalf("go: Ogilvie single-thread mode is not supported on %s/%s", cfg.Goos, cfg.Goarch)
 	}
-	if cfg.BuildRace || cfg.BuildMSan || cfg.BuildASan {
-		base.Fatalf("go: Ogilvie single-thread mode is incompatible with -race, -msan, and -asan")
+	if cfg.BuildRace && (cfg.Goos != "linux" || cfg.Goarch != "amd64") {
+		base.Fatalf("go: Ogilvie -race is supported only on linux/amd64")
+	}
+	if cfg.BuildMSan || cfg.BuildASan {
+		base.Fatalf("go: Ogilvie single-thread mode is incompatible with -msan and -asan")
 	}
 	if cfg.BuildLinkshared {
 		base.Fatalf("go: Ogilvie single-thread mode is incompatible with -linkshared")

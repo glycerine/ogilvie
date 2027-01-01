@@ -5,6 +5,7 @@ package testing
 
 import (
 	"fmt"
+	"internal/race"
 	"os"
 	"slices"
 	"time"
@@ -24,6 +25,11 @@ func (m *M) pontList() bool {
 	}
 	if _, ok := m.deps.(pontTestDeps); !ok {
 		return false
+	}
+	if race.Enabled {
+		fmt.Fprintln(os.Stderr, "testing: dst fork checkpoints require a pure-Go test binary; rebuild with CGO_ENABLED=0 go test -c, or run this -race binary directly")
+		m.exitCode = 2
+		return true
 	}
 	filter := newMatcher(m.deps.MatchString, *match, "-run", *skip)
 	fmt.Println("PONT_TESTS_V1")
